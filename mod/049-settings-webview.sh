@@ -1575,11 +1575,6 @@ public class TelegyouWebFragment extends BaseFragment {
     }
 
     @Override
-    public boolean isLightStatusBar() {
-        return org.telegram.messenger.TelegyouExpressive.design() && !Theme.isCurrentThemeDark();
-    }
-
-    @Override
     public boolean isSwipeBackEnabled(android.view.MotionEvent event) {
         return false; // внутри есть перетаскивание
     }

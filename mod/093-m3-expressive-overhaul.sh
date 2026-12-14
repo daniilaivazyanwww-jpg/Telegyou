@@ -170,7 +170,7 @@ patch_once(
     "            selectorDrawable.setBounds((int) (indicatorX - dp(TAB_INTERNAL_PADDING) - add), y, (int) (indicatorX + indicatorWidth + dp(TAB_INTERNAL_PADDING) + add), y + dp(28));\n"
     "            selectorDrawable.setAlpha(31);\n"
     "            selectorDrawable.draw(canvas);\n",
-    "            if (!org.telegram.messenger.TelegyouExpressive.drawFolderChips(canvas, listView, indicatorX, indicatorWidth, add, dp(TAB_INTERNAL_PADDING))) {\n"
+    "            if (!org.telegram.messenger.TelegyouExpressive.drawFolderChips(canvas, listView, (int) indicatorX, (int) indicatorWidth, add, dp(TAB_INTERNAL_PADDING))) {\n"
     "                final int y = listView.getTop() + listView.getMeasuredHeight() / 2 - dp(14);\n"
     "                selectorDrawable.setBounds((int) (indicatorX - dp(TAB_INTERNAL_PADDING) - add), y, (int) (indicatorX + indicatorWidth + dp(TAB_INTERNAL_PADDING) + add), y + dp(28));\n"
     "                selectorDrawable.setAlpha(31);\n"
