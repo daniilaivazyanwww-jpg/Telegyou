@@ -38,35 +38,29 @@ open(B + "ui/TelegyouVpn.java", "w", encoding="ascii").write(to_ascii(src))
 print("vpn: TelegyouVpn.java записан, встроенных серверов:", len(links))
 
 # 2) Карточка «Telegyou VPN» на странице «Прокси»
-s = open(FRAG, encoding="utf-8").read()
-if "telegyou:vpn" in s:
-    print("vpn: карточка уже есть")
-else:
+def add_card():
+    s = open(FRAG, encoding="utf-8").read()
+    if "telegyou:vpn" in s:
+        print("vpn: карточка уже есть")
+        return
     anchor_build = "    @Override\n    protected void build(final Context c, LinearLayout list) {\n"
     anchor_status = "        add(list, status, 4);\n        refreshStatus();\n"
     if s.count(anchor_build) != 1 or s.count(anchor_status) != 1:
-        print("WARNING vpn: место на странице «Прокси» не найдено, VPN не добавлен")
-        raise SystemExit(0)
-    has_free = "private void askFree()" in s
-    offer_free = """        try {
-            org.telegram.ui.ActionBar.AlertDialog.Builder b = new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity());
-            b.setTitle("Telegyou VPN");
-            b.setMessage("Свои серверы Telegyou пока не подключены. Можно включить бесплатные открытые серверы, они чужие и работают медленнее.");
-            b.setPositiveButton("Бесплатные серверы", new org.telegram.ui.ActionBar.AlertDialog.OnButtonClickListener() {
-                @Override
-                public void onClick(org.telegram.ui.ActionBar.AlertDialog dialog, int which) {
-                    findFree();
-                }
-            });
-            b.setNegativeButton("Отмена", null);
-            showDialog(b.create());
-        } catch (Throwable ignored) {
-        }
-""" if has_free else """        toast("Свои серверы Telegyou пока не подключены");
-"""
+        print("WARNING vpn: место на странице «Прокси» не найдено, карточка VPN не добавлена")
+        return
     methods = """    private TextView vpnTitle;
     private TextView vpnInfo;
     private TextView vpnButton;
+    private boolean vpnPolling;
+
+    private final Runnable vpnRefresher = new Runnable() {
+        @Override
+        public void run() {
+            vpnPolling = false;
+            refreshVpn();
+            refreshStatus();
+        }
+    };
 
     private void refreshVpn() {
         try {
@@ -76,22 +70,22 @@ else:
             boolean on = TelegyouVpn.isOn();
             if (TelegyouVpn.isBusy()) {
                 vpnTitle.setText("Подключаюсь…");
-                vpnInfo.setText("Проверяю серверы Telegyou");
+                vpnInfo.setText("Ищу самые быстрые серверы");
+                if (!vpnPolling) {
+                    vpnPolling = true;
+                    org.telegram.messenger.AndroidUtilities.runOnUIThread(vpnRefresher, 1000);
+                }
             } else if (on) {
-                long ms = TelegyouVpn.lastPing();
                 vpnTitle.setText("VPN включён");
-                vpnInfo.setText(ms > 0 ? "Сервер Telegyou, ответ " + ms + " мс" : "Сервер Telegyou");
+                vpnInfo.setText(TelegyouVpn.describe());
             } else {
                 vpnTitle.setText("VPN выключен");
-                vpnInfo.setText("Свои серверы Telegyou для обхода блокировок. Работает только внутри Telegyou.");
+                vpnInfo.setText("Свои серверы Telegyou, а если их нет, самые быстрые бесплатные. Работает только внутри Telegyou.");
             }
-            vpnButton.setText(on ? "Выключить VPN" : "Включить VPN");
+            vpnButton.setText(TelegyouVpn.isBusy() ? "Подключаюсь…" : on ? "Выключить VPN" : "Включить VPN");
         } catch (Throwable ignored) {
         }
     }
-
-    private void offerVpnFree() {
-""" + offer_free + """    }
 
     private void toggleVpn() {
         if (TelegyouVpn.isBusy()) {
@@ -111,10 +105,10 @@ else:
                 refreshStatus();
                 if (connected > 0) {
                     toast("VPN включён");
-                } else if (!hadServers) {
-                    offerVpnFree();
+                    // страна сервера приходит чуть позже
+                    org.telegram.messenger.AndroidUtilities.runOnUIThread(vpnRefresher, 3000);
                 } else {
-                    toast("Серверы Telegyou сейчас не отвечают. Попробуй позже");
+                    toast("Не нашёл работающий сервер. Проверь интернет и попробуй ещё раз");
                 }
             }
         });
@@ -139,35 +133,99 @@ else:
                 toggleVpn();
             }
         });
-        add(list, vpnButton, 12);
+        add(list, vpnButton, 8);
+        LinearLayout vpnAutoCard = TelegyouUi.card(c);
+        vpnAutoCard.addView(new TelegyouUi.SwitchRow(c, "Автовключение", "Если Telegram не может подключиться 15 секунд, VPN включится сам", TelegyouVpn.autoEnabled(), new TelegyouUi.OnBool() {
+            @Override
+            public void on(boolean v) {
+                TelegyouVpn.setAutoEnabled(v);
+            }
+        }));
+        add(list, vpnAutoCard, 12);
         refreshVpn();
+        TelegyouVpn.measure(vpnRefresher);
 """
     s = s.replace(anchor_build, to_ascii(methods) + anchor_build, 1)
     s = s.replace(anchor_status, anchor_status + to_ascii(card), 1)
     open(FRAG, "w", encoding="utf-8").write(s)
     print("vpn: карточка Telegyou VPN добавлена на страницу «Прокси»")
 
-# 3) Переводы
+add_card()
+
+# 3) Автовключение: присмотр за связью запускается, когда приложение открыто
+def add_watch():
+    p = B + "ui/LaunchActivity.java"
+    if not os.path.exists(p):
+        print("WARNING vpn: LaunchActivity.java не найден, автовключение не добавлено")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "telegyou:vpnwatch" in s:
+        print("vpn: автовключение уже есть")
+        return
+    a = "        try { org.telegram.messenger.TelegyouTheme.touch(); } catch (Throwable ignored) {}\n"
+    if s.count(a) != 1:
+        print("WARNING vpn: место запуска в LaunchActivity не найдено, автовключение не добавлено")
+        return
+    s = s.replace(a, a + "        try { org.telegram.ui.TelegyouVpn.startWatch(); } catch (Throwable ignored) {} // telegyou:vpnwatch\n", 1)
+    open(p, "w", encoding="utf-8").write(s)
+    print("vpn: автовключение запускается при старте")
+
+add_watch()
+
+# 4) Быстрая кнопка VPN в меню «⋮» на главном экране
+def add_menu():
+    p = B + "ui/DialogsActivity.java"
+    if not os.path.exists(p):
+        print("WARNING vpn: DialogsActivity.java не найден, быстрая кнопка не добавлена")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "telegyou:vpnmenu" in s:
+        print("vpn: быстрая кнопка уже есть")
+        return
+    a = "        if (proxyMenuSubItem != null) {\n"
+    if s.count(a) != 1 or "ItemOptions io = ItemOptions.makeOptions(this, optionsItem);" not in s:
+        print("WARNING vpn: меню на главном экране не найдено, быстрая кнопка не добавлена")
+        return
+    line = "        io.add(R.drawable.outline_shield_check, org.telegram.ui.TelegyouVpn.menuLabel(), () -> org.telegram.ui.TelegyouVpn.quickToggle()); // telegyou:vpnmenu\n"
+    s = s.replace(a, line + a, 1)
+    open(p, "w", encoding="utf-8").write(s)
+    print("vpn: быстрая кнопка VPN добавлена в меню главного экрана")
+
+if os.path.exists("TMessagesProj/src/main/res/drawable/outline_shield_check.xml") or any(
+        os.path.exists("TMessagesProj/src/main/res/" + d + "/outline_shield_check.png")
+        for d in ("drawable-hdpi", "drawable-xhdpi", "drawable-xxhdpi", "drawable-mdpi")):
+    add_menu()
+else:
+    print("WARNING vpn: значок outline_shield_check не найден, быстрая кнопка не добавлена")
+
+# 5) Переводы
 T = {
     "Подключаюсь…": ["Connecting…", "Підключаюсь…"],
-    "Проверяю серверы Telegyou": ["Checking Telegyou servers", "Перевіряю сервери Telegyou"],
+    "Ищу самые быстрые серверы": ["Looking for the fastest servers", "Шукаю найшвидші сервери"],
     "VPN включён": ["VPN is on", "VPN увімкнено"],
     "VPN выключен": ["VPN is off", "VPN вимкнено"],
-    "Сервер Telegyou, ответ ": ["Telegyou server, response ", "Сервер Telegyou, відповідь "],
     " мс": [" ms", " мс"],
     "Сервер Telegyou": ["Telegyou server", "Сервер Telegyou"],
-    "Свои серверы Telegyou для обхода блокировок. Работает только внутри Telegyou.":
-        ["Telegyou's own servers to get around blocking. Works only inside Telegyou.",
-         "Власні сервери Telegyou для обходу блокувань. Працює лише всередині Telegyou."],
+    "Бесплатный сервер": ["Free server", "Безкоштовний сервер"],
+    "Свои серверы Telegyou, а если их нет, самые быстрые бесплатные. Работает только внутри Telegyou.":
+        ["Telegyou's own servers, or the fastest free ones if there are none. Works only inside Telegyou.",
+         "Власні сервери Telegyou, а якщо їх немає, найшвидші безкоштовні. Працює лише всередині Telegyou."],
     "Выключить VPN": ["Turn VPN off", "Вимкнути VPN"],
     "Включить VPN": ["Turn VPN on", "Увімкнути VPN"],
-    "Свои серверы Telegyou пока не подключены. Можно включить бесплатные открытые серверы, они чужие и работают медленнее.":
-        ["Telegyou's own servers are not connected yet. You can turn on free public servers instead: they belong to other people and are slower.",
-         "Власні сервери Telegyou ще не підключені. Можна увімкнути безкоштовні відкриті сервери: вони чужі й працюють повільніше."],
-    "Бесплатные серверы": ["Free servers", "Безкоштовні сервери"],
-    "Отмена": ["Cancel", "Скасувати"],
-    "Свои серверы Telegyou пока не подключены": ["Telegyou's own servers are not connected yet", "Власні сервери Telegyou ще не підключені"],
-    "Серверы Telegyou сейчас не отвечают. Попробуй позже": ["Telegyou servers are not responding right now. Try later", "Сервери Telegyou зараз не відповідають. Спробуй пізніше"],
+    "VPN: подключаюсь…": ["VPN: connecting…", "VPN: підключаюсь…"],
+    "VPN уже подключается": ["VPN is already connecting", "VPN уже підключається"],
+    "Включаю VPN…": ["Turning VPN on…", "Вмикаю VPN…"],
+    "VPN включён: ": ["VPN is on: ", "VPN увімкнено: "],
+    "Не нашёл работающий сервер. Попробуй позже": ["Couldn't find a working server. Try later", "Не знайшов робочий сервер. Спробуй пізніше"],
+    "Не нашёл работающий сервер. Проверь интернет и попробуй ещё раз":
+        ["Couldn't find a working server. Check your internet and try again",
+         "Не знайшов робочий сервер. Перевір інтернет і спробуй ще раз"],
+    "Автовключение": ["Turn on automatically", "Автоувімкнення"],
+    "Если Telegram не может подключиться 15 секунд, VPN включится сам":
+        ["If Telegram can't connect for 15 seconds, VPN turns on by itself",
+         "Якщо Telegram не може підключитися 15 секунд, VPN увімкнеться сам"],
+    "Telegram не мог подключиться, VPN включён сам": ["Telegram couldn't connect, so VPN turned on by itself", "Telegram не міг підключитися, VPN увімкнувся сам"],
+    "Серверы VPN перестали отвечать, подобрал новые": ["VPN servers stopped responding, picked new ones", "Сервери VPN перестали відповідати, підібрав нові"],
 }
 d = json.load(open("mod/i18n.json", encoding="utf-8"))
 for k, v in T.items():
