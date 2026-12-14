@@ -1,0 +1,28 @@
+name: apk-check-tmp
+on:
+  push:
+    branches: [apk-check-tmp]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Telegyou-apk
+          run-id: 49271985674
+          github-token: ${{ github.token }}
+          path: art
+      - name: Inspect APK
+        run: |
+          find art -type f -exec ls -l {} \;
+          APK=$(find art -name '*.apk' | head -1)
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          echo "== zip test"; unzip -tq "$APK" | tail -2 || true
+          echo "== zipalign"; $BT/zipalign -c -p -v 4 "$APK" | tail -3 || true
+          echo "== apksigner"; $BT/apksigner verify --verbose --print-certs "$APK" 2>&1 | grep -vE '^WARNING: META-INF' | head -30 || true
+          echo "== badging"; $BT/aapt2 dump badging "$APK" 2>&1 | grep -E "^(package|sdkVersion|targetSdkVersion|native-code|application-debuggable|testOnly|ERROR|W/|E/)" | head -20 || true
+          echo "== testOnly"; $BT/aapt2 dump xmltree --file AndroidManifest.xml "$APK" 2>&1 | grep -iE 'testOnly|debuggable|extractNativeLibs' | head || true
+          echo "== manifest errors"; $BT/aapt2 dump xmltree --file AndroidManifest.xml "$APK" > m.txt 2>&1; grep -ciE 'error' m.txt; head -3 m.txt
